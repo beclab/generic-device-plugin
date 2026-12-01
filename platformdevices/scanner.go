@@ -71,6 +71,12 @@ func Scan() ([]Device, error) {
 				if group.class == "hid" && isKeyboardDevice(devicePath) {
 					continue
 				}
+				if group.class == "hid" {
+					if usbParent, ok := usbParentForDevicePath(devicePath, "hidraw"); ok {
+						result = append(result, inspectUSBHIDDevice(devicePath, usbParent))
+						continue
+					}
+				}
 				if group.class == "serial" {
 					if usbParent, ok := usbParentForDevicePath(devicePath, "tty"); ok {
 						result = append(result, inspectUSBSerialDevice(devicePath, usbParent))
@@ -348,6 +354,48 @@ func inspectUSBSerialDevice(devicePath, usbParent string) Device {
 		KernelPaths:   []string{devicePath},
 		PortUnstable:  !stable,
 		Type:          "serial",
+		PluginManaged: true,
+		physicalPath:  physicalPath,
+		serialBased:   stable,
+	}
+}
+
+func inspectUSBHIDDevice(devicePath, usbParent string) Device {
+	properties := readUdevProperties(devicePath)
+	physicalPath := usbPhysicalPath(properties, usbParent)
+	hardwareSerial := readTrimmed(filepath.Join(usbParent, "serial"))
+	stable := hardwareSerial != ""
+	identity := strings.Join([]string{
+		physicalPath,
+		properties["ID_VENDOR_ID"],
+		properties["ID_MODEL_ID"],
+	}, "\x00")
+	if stable {
+		// Keep the existing stable HID identity format so this fix does not
+		// invalidate attachments created with an earlier plugin version.
+		identity = strings.Join([]string{
+			readTrimmed(filepath.Join(usbParent, "idVendor")),
+			readTrimmed(filepath.Join(usbParent, "product")),
+			hardwareSerial,
+		}, ":")
+	}
+	displayName := udevDisplayName(properties)
+	if displayName == "" {
+		displayName = usbDisplayName(usbParent)
+	}
+	if displayName == "" {
+		displayName = filepath.Base(devicePath)
+	}
+	uid := stableUID(identity, stable)
+	return Device{
+		UID:           uid,
+		ResourceName:  fmt.Sprintf("%s/hid-%s", resourceDomain, uid),
+		DisplayName:   displayName,
+		Online:        true,
+		Selectable:    true,
+		KernelPaths:   []string{devicePath},
+		PortUnstable:  !stable,
+		Type:          "hid",
 		PluginManaged: true,
 		physicalPath:  physicalPath,
 		serialBased:   stable,

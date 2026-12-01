@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -92,6 +93,74 @@ func TestMergeDeviceGroupsRejectsDuplicateSerialAcrossPhysicalPaths(t *testing.T
 	if len(devices) != 1 || devices[0].Selectable || devices[0].Reason != "duplicateSerial" {
 		t.Fatalf("duplicate serial was not rejected: %#v", devices)
 	}
+}
+
+func TestUSBHIDCompositeInterfacesMergeWithoutDuplicateSerial(t *testing.T) {
+	usbParent := newTestUSBParent(t, "046d", "c345", "logitech-serial")
+	first := inspectUSBHIDDevice("/dev/hidraw0", usbParent)
+	second := inspectUSBHIDDevice("/dev/hidraw1", usbParent)
+
+	if first.UID != second.UID || !strings.HasPrefix(first.UID, "s-") {
+		t.Fatalf("composite HID identities differ: first=%#v second=%#v", first, second)
+	}
+	wantUID := stableUID("046d:Composite HID:logitech-serial", true)
+	if first.UID != wantUID {
+		t.Fatalf("stable HID UID changed: got %q, want %q", first.UID, wantUID)
+	}
+	devices := mergeDeviceGroups([]Device{first, second})
+	if len(devices) != 1 || !devices[0].Selectable || devices[0].Reason != "" {
+		t.Fatalf("composite HID interfaces were treated as duplicate hardware: %#v", devices)
+	}
+	wantPaths := []string{"/dev/hidraw0", "/dev/hidraw1"}
+	if !slices.Equal(devices[0].KernelPaths, wantPaths) {
+		t.Fatalf("kernel paths = %#v, want %#v", devices[0].KernelPaths, wantPaths)
+	}
+}
+
+func TestUSBHIDDuplicateSerialAcrossPhysicalDevicesRemainsUnselectable(t *testing.T) {
+	firstParent := newTestUSBParent(t, "046d", "c345", "duplicate-serial")
+	secondParent := newTestUSBParent(t, "046d", "c345", "duplicate-serial")
+	devices := mergeDeviceGroups([]Device{
+		inspectUSBHIDDevice("/dev/hidraw0", firstParent),
+		inspectUSBHIDDevice("/dev/hidraw1", secondParent),
+	})
+
+	if len(devices) != 1 || devices[0].Selectable || devices[0].Reason != "duplicateSerial" {
+		t.Fatalf("duplicate HID serial was not rejected: %#v", devices)
+	}
+}
+
+func TestUSBHIDWithoutHardwareSerialUsesPortIdentity(t *testing.T) {
+	usbParent := newTestUSBParent(t, "046d", "c345", "")
+	first := inspectUSBHIDDevice("/dev/hidraw0", usbParent)
+	second := inspectUSBHIDDevice("/dev/hidraw1", usbParent)
+	if !strings.HasPrefix(first.UID, "p-") || !first.PortUnstable || first.serialBased {
+		t.Fatalf("HID without hardware serial used a stable identity: %#v", first)
+	}
+	devices := mergeDeviceGroups([]Device{first, second})
+	if len(devices) != 1 || !devices[0].Selectable || devices[0].Reason != "" {
+		t.Fatalf("port-based composite HID interfaces did not merge: %#v", devices)
+	}
+}
+
+func newTestUSBParent(t *testing.T, vendor, product, serial string) string {
+	t.Helper()
+	usbParent := t.TempDir()
+	attributes := map[string]string{
+		"idVendor":     vendor,
+		"idProduct":    product,
+		"manufacturer": "Logitech, Inc.",
+		"product":      "Composite HID",
+	}
+	if serial != "" {
+		attributes["serial"] = serial
+	}
+	for name, value := range attributes {
+		if err := os.WriteFile(filepath.Join(usbParent, name), []byte(value+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return usbParent
 }
 
 func TestGroupVideoPathsUsesUSBParent(t *testing.T) {

@@ -62,9 +62,14 @@ type Inventory struct {
 	HID              []Device `json:"hid,omitempty"`
 	Bluetooth        []Device `json:"bluetooth,omitempty"`
 	BluetoothDevices []Device `json:"bluetoothDevices,omitempty"`
+	Gamepad          []Device `json:"gamepad,omitempty"`
 }
 
 func Scan() ([]Device, error) {
+	gamepads, gamepadPaths, err := scanGamepads()
+	if err != nil {
+		return nil, err
+	}
 	groups := []struct {
 		class    string
 		patterns []string
@@ -80,6 +85,11 @@ func Scan() ([]Device, error) {
 				return nil, err
 			}
 			for _, devicePath := range paths {
+				if group.class == "hid" {
+					if _, gamepadPath := gamepadPaths[devicePath]; gamepadPath {
+						continue
+					}
+				}
 				if group.class == "hid" && isKeyboardDevice(devicePath) {
 					continue
 				}
@@ -129,8 +139,10 @@ func Scan() ([]Device, error) {
 	}
 	bluetooth := readBlueZSnapshot()
 	adapters := scanBluetoothAdaptersAtWithMetadata("/sys/class/bluetooth", bluetooth.adapters)
+	peripherals := buildBluetoothPeripherals(bluetooth.peripherals, adapters)
 	result = append(result, adapters...)
-	result = append(result, buildBluetoothPeripherals(bluetooth.peripherals, adapters)...)
+	result = append(result, peripherals...)
+	result = append(result, associateBluetoothGamepads(gamepads, peripherals)...)
 	result = mergeDeviceGroups(result)
 	if err := syncDeviceIndexAt(deviceIndexRoot, result); err != nil {
 		return nil, err
@@ -469,7 +481,7 @@ func syncDeviceIndexAt(root string, devices []Device) error {
 		}
 		desired[filepath.Join(root, device.Type, device.UID)] = device.KernelPaths[0]
 	}
-	for _, class := range []string{"serial", "video", "audio", "hid"} {
+	for _, class := range []string{"serial", "video", "audio", "hid", "gamepad"} {
 		directory := filepath.Join(root, class)
 		if err := os.MkdirAll(directory, 0o755); err != nil {
 			return fmt.Errorf("create device index %s: %w", directory, err)
@@ -705,6 +717,8 @@ func BuildInventory(devices []Device) Inventory {
 			result.Bluetooth = append(result.Bluetooth, device)
 		case "bluetooth-device":
 			result.BluetoothDevices = append(result.BluetoothDevices, device)
+		case "gamepad":
+			result.Gamepad = append(result.Gamepad, device)
 		}
 	}
 	return result

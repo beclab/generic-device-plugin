@@ -50,6 +50,7 @@ type Device struct {
 	IdentityUnstable bool     `json:"identityUnstable,omitempty"`
 	Type             string   `json:"-"`
 	PluginManaged    bool     `json:"-"`
+	PluginCount      uint     `json:"-"`
 	physicalPath     string
 	serialBased      bool
 }

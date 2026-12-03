@@ -73,7 +73,7 @@ func TestShouldRunDevicePlugin(t *testing.T) {
 }
 
 func TestPluginMatchesDeviceRestartsWhenPathsChange(t *testing.T) {
-	running := runningPlugin{kernelPaths: []string{"/dev/input/event12", "/dev/hidraw3"}}
+	running := runningPlugin{kernelPaths: []string{"/dev/input/event12", "/dev/hidraw3"}, count: 1}
 	if !pluginMatchesDevice(running, Device{Selectable: true, PluginManaged: true, KernelPaths: []string{"/dev/input/event12", "/dev/hidraw3"}}) {
 		t.Fatal("unchanged paths should keep the plugin running")
 	}
@@ -82,5 +82,21 @@ func TestPluginMatchesDeviceRestartsWhenPathsChange(t *testing.T) {
 	}
 	if pluginMatchesDevice(running, Device{Selectable: true, PluginManaged: false, KernelPaths: running.kernelPaths}) {
 		t.Fatal("an inventory-only device should stop the plugin")
+	}
+	if pluginMatchesDevice(running, Device{Selectable: true, PluginManaged: true, PluginCount: 8, KernelPaths: running.kernelPaths}) {
+		t.Fatal("a changed slot count should restart the plugin")
+	}
+}
+
+func TestGamepadProxyDeviceUsesReusableUinputSlots(t *testing.T) {
+	device, available := gamepadProxyDeviceAt("/dev/null")
+	if !available {
+		t.Fatal("character device was not accepted")
+	}
+	if device.ResourceName != "devices.bytetrade.io/gamepad-proxy" || device.PluginCount != 8 || len(device.KernelPaths) != 1 || device.KernelPaths[0] != "/dev/null" {
+		t.Fatalf("proxy device=%#v", device)
+	}
+	if !device.PluginManaged || !device.Selectable {
+		t.Fatalf("proxy device boundary=%#v", device)
 	}
 }

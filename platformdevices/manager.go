@@ -3,7 +3,6 @@ package platformdevices
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"sync"
 	"time"
@@ -29,7 +28,6 @@ type runningPlugin struct {
 	done        <-chan error
 	metrics     *pluginMetrics
 	kernelPaths []string
-	count       uint
 }
 
 type pluginMetrics struct {
@@ -78,12 +76,8 @@ func (m *Manager) reconcile(ctx context.Context, publisher *Publisher) error {
 	if err != nil {
 		return err
 	}
-	managedDevices := append([]Device(nil), devices...)
-	if proxy, available := gamepadProxyDeviceAt("/dev/uinput"); available {
-		managedDevices = append(managedDevices, proxy)
-	}
-	current := make(map[string]Device, len(managedDevices))
-	for _, device := range managedDevices {
+	current := make(map[string]Device, len(devices))
+	for _, device := range devices {
 		current[device.ResourceName] = device
 	}
 	m.mu.Lock()
@@ -118,11 +112,7 @@ func (m *Manager) reconcile(ctx context.Context, publisher *Publisher) error {
 		if _, justStopped := stopped[resourceName]; justStopped {
 			continue
 		}
-		count := device.PluginCount
-		if count == 0 {
-			count = 1
-		}
-		spec := &deviceplugin.DeviceSpec{Name: resourceName, Groups: []*deviceplugin.Group{{Count: count}}}
+		spec := &deviceplugin.DeviceSpec{Name: resourceName, Groups: []*deviceplugin.Group{{Count: 1}}}
 		for _, devicePath := range device.KernelPaths {
 			spec.Groups[0].Paths = append(spec.Groups[0].Paths, &deviceplugin.Path{Path: devicePath, MountPath: devicePath, Permissions: "mrw", Type: deviceplugin.DevicePathType})
 		}
@@ -136,7 +126,7 @@ func (m *Manager) reconcile(ctx context.Context, publisher *Publisher) error {
 		}
 		done := make(chan error, 1)
 		go func() { done <- plugin.Run(pluginCtx) }()
-		m.plugins[resourceName] = runningPlugin{cancel: cancel, done: done, metrics: metrics, kernelPaths: append([]string(nil), device.KernelPaths...), count: count}
+		m.plugins[resourceName] = runningPlugin{cancel: cancel, done: done, metrics: metrics, kernelPaths: append([]string(nil), device.KernelPaths...)}
 		_ = level.Info(m.config.Logger).Log("msg", "started platform device plugin", "resource", resourceName)
 	}
 	return publisher.Publish(ctx, BuildInventory(devices))
@@ -147,26 +137,7 @@ func shouldRunDevicePlugin(device Device) bool {
 }
 
 func pluginMatchesDevice(running runningPlugin, device Device) bool {
-	count := device.PluginCount
-	if count == 0 {
-		count = 1
-	}
-	return shouldRunDevicePlugin(device) && running.count == count && slices.Equal(running.kernelPaths, device.KernelPaths)
-}
-
-func gamepadProxyDeviceAt(path string) (Device, bool) {
-	info, err := os.Stat(path)
-	if err != nil || info.Mode()&os.ModeDevice == 0 {
-		return Device{}, false
-	}
-	return Device{
-		ResourceName:  "devices.bytetrade.io/gamepad-proxy",
-		KernelPaths:   []string{path},
-		Selectable:    true,
-		PluginManaged: true,
-		PluginCount:   8,
-		Type:          "gamepad-proxy",
-	}, true
+	return shouldRunDevicePlugin(device) && slices.Equal(running.kernelPaths, device.KernelPaths)
 }
 
 func newPluginMetrics(registerer prometheus.Registerer, resourceName string) *pluginMetrics {

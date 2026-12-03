@@ -93,7 +93,7 @@ func buildBluetoothAudioCapabilities(endpoints []BluetoothAudioEndpoint, periphe
 		online := parent.Connected && parent.ServicesResolved && endpoint.Online
 		selectable := online && endpoint.Selectable
 		reason := endpoint.Reason
-		if endpoint.Backend != "pipewire" || endpoint.SessionManager != "wireplumber" {
+		if !supportedBluetoothAudioBackend(endpoint.Backend, endpoint.SessionManager) {
 			selectable = false
 			if reason == "" {
 				reason = "unsupportedAudioBackend"
@@ -137,6 +137,17 @@ func buildBluetoothAudioCapabilities(endpoints []BluetoothAudioEndpoint, periphe
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ResourceName < result[j].ResourceName })
 	return result
+}
+
+func supportedBluetoothAudioBackend(backend, sessionManager string) bool {
+	switch backend {
+	case "pipewire":
+		return sessionManager == "wireplumber"
+	case "pulseaudio":
+		return sessionManager == "pulseaudio"
+	default:
+		return false
+	}
 }
 
 func bluetoothEndpointKey(adapter, address string) string {

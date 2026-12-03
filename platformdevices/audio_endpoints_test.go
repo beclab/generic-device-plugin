@@ -72,18 +72,36 @@ func TestBuildBluetoothAudioCapabilitiesRequiresMatchedPipeWireEndpoint(t *testi
 	}
 }
 
-func TestBuildBluetoothAudioCapabilitiesRejectsUnsupportedBackend(t *testing.T) {
+func TestBuildBluetoothAudioCapabilitiesSupportsNativePulseAudio(t *testing.T) {
 	parent := Device{
 		UID: "s-parent", ResourceName: "devices.bytetrade.io/bluetooth-device-s-parent",
 		Adapter: "hci0", Address: "80:E4:02:15:90:D0", Connected: true, ServicesResolved: true,
 	}
 	endpoint := BluetoothAudioEndpoint{
 		ID: "capture", Adapter: "hci0", Address: parent.Address,
-		Backend: "pulseaudio", Online: true, Selectable: true,
+		Backend: "pulseaudio", SessionManager: "pulseaudio", ClientProtocols: []string{"pulse"},
+		Directions: []string{"capture"}, Profiles: []string{"headset-head-unit"}, Online: true, Selectable: true,
 	}
 	device := buildBluetoothAudioCapabilities([]BluetoothAudioEndpoint{endpoint}, []Device{parent})[0]
-	if device.Selectable || device.Reason != "unsupportedAudioBackend" {
-		t.Fatalf("unsupported endpoint = %#v", device)
+	if !device.Selectable || device.Backend != "pulseaudio" || device.SessionManager != "pulseaudio" {
+		t.Fatalf("native PulseAudio endpoint = %#v", device)
+	}
+}
+
+func TestBuildBluetoothAudioCapabilitiesRejectsUnsupportedBackendPair(t *testing.T) {
+	parent := Device{
+		UID: "s-parent", ResourceName: "devices.bytetrade.io/bluetooth-device-s-parent",
+		Adapter: "hci0", Address: "80:E4:02:15:90:D0", Connected: true, ServicesResolved: true,
+	}
+	for _, endpoint := range []BluetoothAudioEndpoint{
+		{ID: "native-pulse-without-owner", Adapter: "hci0", Address: parent.Address, Backend: "pulseaudio", Online: true, Selectable: true},
+		{ID: "legacy-pipewire-session", Adapter: "hci0", Address: parent.Address, Backend: "pipewire", SessionManager: "pipewire-media-session", Online: true, Selectable: true},
+		{ID: "bluealsa", Adapter: "hci0", Address: parent.Address, Backend: "bluealsa", SessionManager: "bluealsa", Online: true, Selectable: true},
+	} {
+		device := buildBluetoothAudioCapabilities([]BluetoothAudioEndpoint{endpoint}, []Device{parent})[0]
+		if device.Selectable || device.Reason != "unsupportedAudioBackend" {
+			t.Fatalf("unsupported endpoint pair was accepted: %#v", device)
+		}
 	}
 }
 

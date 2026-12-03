@@ -66,6 +66,14 @@ type Inventory struct {
 }
 
 func Scan() ([]Device, error) {
+	return ScanWithOptions(ScanOptions{AudioEndpointSnapshotPath: DefaultAudioEndpointSnapshotPath})
+}
+
+type ScanOptions struct {
+	AudioEndpointSnapshotPath string
+}
+
+func ScanWithOptions(options ScanOptions) ([]Device, error) {
 	gamepads, gamepadPaths, err := scanGamepads()
 	if err != nil {
 		return nil, err
@@ -135,7 +143,9 @@ func Scan() ([]Device, error) {
 		}
 		paths, _ := filepath.Glob("/dev/snd/*C" + match[1] + "D*")
 		paths = append([]string{control}, paths...)
-		result = append(result, inspectDevice("audio", paths))
+		device := inspectDevice("audio", paths)
+		device.Transport = "alsa"
+		result = append(result, device)
 	}
 	bluetooth := readBlueZSnapshot()
 	adapters := scanBluetoothAdaptersAtWithMetadata("/sys/class/bluetooth", bluetooth.adapters)
@@ -143,6 +153,12 @@ func Scan() ([]Device, error) {
 	result = append(result, adapters...)
 	result = append(result, peripherals...)
 	result = append(result, associateBluetoothGamepads(gamepads, peripherals)...)
+	endpoints, err := readAudioEndpointSnapshotAt(options.AudioEndpointSnapshotPath)
+	if err != nil {
+		klog.V(2).Infof("read Bluetooth audio endpoint snapshot: %v", err)
+	} else {
+		result = append(result, buildBluetoothAudioCapabilities(endpoints, peripherals)...)
+	}
 	result = mergeDeviceGroups(result)
 	if err := syncDeviceIndexAt(deviceIndexRoot, result); err != nil {
 		return nil, err

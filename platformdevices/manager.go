@@ -16,10 +16,11 @@ import (
 const scanInterval = 5 * time.Second
 
 type ManagerConfig struct {
-	NodeName   string
-	PluginDir  string
-	Logger     log.Logger
-	Registerer prometheus.Registerer
+	NodeName                  string
+	PluginDir                 string
+	AudioEndpointSnapshotPath string
+	Logger                    log.Logger
+	Registerer                prometheus.Registerer
 }
 
 type runningPlugin struct {
@@ -43,6 +44,9 @@ type Manager struct {
 func NewManager(config ManagerConfig) *Manager {
 	if config.Logger == nil {
 		config.Logger = log.NewNopLogger()
+	}
+	if config.AudioEndpointSnapshotPath == "" {
+		config.AudioEndpointSnapshotPath = DefaultAudioEndpointSnapshotPath
 	}
 	return &Manager{config: config, plugins: make(map[string]runningPlugin)}
 }
@@ -68,7 +72,7 @@ func (m *Manager) Run(ctx context.Context) error {
 }
 
 func (m *Manager) reconcile(ctx context.Context, publisher *Publisher) error {
-	devices, err := Scan()
+	devices, err := ScanWithOptions(ScanOptions{AudioEndpointSnapshotPath: m.config.AudioEndpointSnapshotPath})
 	if err != nil {
 		return err
 	}

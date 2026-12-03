@@ -207,10 +207,11 @@ func Main() error {
 			return fmt.Errorf("NODE_NAME environment variable is required when platform-devices is enabled")
 		}
 		manager := platformdevices.NewManager(platformdevices.ManagerConfig{
-			NodeName:   nodeName,
-			PluginDir:  pluginPath,
-			Logger:     log.With(logger, "component", "platform-devices"),
-			Registerer: r,
+			NodeName:                  nodeName,
+			PluginDir:                 pluginPath,
+			AudioEndpointSnapshotPath: viper.GetString("audio-endpoint-snapshot"),
+			Logger:                    log.With(logger, "component", "platform-devices"),
+			Registerer:                r,
 		})
 		ctx, cancel := context.WithCancel(context.Background())
 		g.Add(func() error { return manager.Run(ctx) }, func(error) { cancel() })

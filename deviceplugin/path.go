@@ -110,8 +110,7 @@ func (gp *GenericPlugin) discoverPath() ([]device, error) {
 		}
 		for i := 0; i < length; i++ {
 			for j := uint(0); j < group.Count; j++ {
-				h := sha1.New()
-				h.Write([]byte(strconv.FormatUint(uint64(j), 10)))
+				candidatePaths := make([]string, 0, len(group.Paths))
 				d := device{
 					Device: &v1beta1.Device{
 						Health: v1beta1.Healthy,
@@ -122,6 +121,7 @@ func (gp *GenericPlugin) discoverPath() ([]device, error) {
 					if !pathHasMatches[k] {
 						continue
 					}
+					candidatePaths = append(candidatePaths, paths[k][i])
 					mountPath = path.MountPath
 					if mountPath == "" {
 						mountPath = paths[k][i]
@@ -143,12 +143,23 @@ func (gp *GenericPlugin) discoverPath() ([]device, error) {
 							ReadOnly:      path.ReadOnly,
 						})
 					}
-					h.Write([]byte(paths[k][i]))
 				}
-				d.ID = fmt.Sprintf("%x", h.Sum(nil))
+				d.ID = DeviceIDForPaths(j, candidatePaths)
 				devices = append(devices, d)
 			}
 		}
 	}
 	return devices, nil
+}
+
+// DeviceIDForPaths returns the stable ID used by the path device plugin for
+// one allocation candidate. Node brokers use the same ID to correlate kubelet
+// PodResources allocations with the device node that they created.
+func DeviceIDForPaths(index uint, paths []string) string {
+	h := sha1.New()
+	h.Write([]byte(strconv.FormatUint(uint64(index), 10)))
+	for _, path := range paths {
+		h.Write([]byte(path))
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
 }

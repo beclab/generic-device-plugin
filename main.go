@@ -38,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/squat/generic-device-plugin/deviceplugin"
+	"github.com/squat/generic-device-plugin/gamepadroutes"
 	"github.com/squat/generic-device-plugin/platformdevices"
 	"github.com/squat/generic-device-plugin/version"
 )
@@ -215,6 +216,14 @@ func Main() error {
 		})
 		ctx, cancel := context.WithCancel(context.Background())
 		g.Add(func() error { return manager.Run(ctx) }, func(error) { cancel() })
+		if output := viper.GetString("input-broker-routes"); output != "" {
+			publisher, err := gamepadroutes.NewPublisher(nodeName, output, viper.GetString("input-broker-runtime-dir"), viper.GetString("pod-resources-socket"), viper.GetInt("input-broker-slots"), log.With(logger, "component", "gamepad-routes"))
+			if err != nil {
+				return fmt.Errorf("create gamepad route publisher: %w", err)
+			}
+			routeCtx, routeCancel := context.WithCancel(context.Background())
+			g.Add(func() error { return publisher.Run(routeCtx) }, func(error) { routeCancel() })
+		}
 	}
 	for i := range deviceSpecs {
 		d := deviceSpecs[i]

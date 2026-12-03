@@ -90,3 +90,12 @@ func TestAssociateBluetoothGamepadPreservesDisconnectedCapability(t *testing.T) 
 		t.Fatalf("disconnected gamepad = %#v", device)
 	}
 }
+
+func TestOlaresVirtualGamepadIsInternal(t *testing.T) {
+	if !isOlaresVirtualGamepad("Olares Virtual Gamepad Slot 0") {
+		t.Fatal("virtual proxy slot was not recognized")
+	}
+	if isOlaresVirtualGamepad("Bluetooth Gamepad") {
+		t.Fatal("physical gamepad was classified as a proxy slot")
+	}
+}

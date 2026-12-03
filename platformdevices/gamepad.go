@@ -246,5 +246,13 @@ func readKeyValueFile(name string) map[string]string {
 }
 
 func isGamepadEvent(devicePath string) bool {
+	name := readTrimmed(filepath.Join("/sys/class/input", filepath.Base(devicePath), "device", "name"))
+	if isOlaresVirtualGamepad(name) {
+		return false
+	}
 	return readUdevProperties(devicePath)["ID_INPUT_JOYSTICK"] == "1"
+}
+
+func isOlaresVirtualGamepad(name string) bool {
+	return strings.HasPrefix(name, "Olares Virtual Gamepad Slot ")
 }

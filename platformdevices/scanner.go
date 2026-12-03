@@ -1,7 +1,6 @@
 package platformdevices
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
 	"k8s.io/klog/v2"
 )
@@ -26,33 +24,56 @@ var audioCardPattern = regexp.MustCompile(`^/dev/snd/controlC([0-9]+)$`)
 var usbInterfaceSuffixPattern = regexp.MustCompile(`:[0-9]+\.[0-9]+$`)
 
 type Device struct {
-	UID           string   `json:"uid"`
-	ResourceName  string   `json:"resourceName"`
-	DisplayName   string   `json:"displayName,omitempty"`
-	Online        bool     `json:"online"`
-	Selectable    bool     `json:"selectable"`
-	KernelPaths   []string `json:"kernelPaths,omitempty"`
-	PortUnstable  bool     `json:"portUnstable,omitempty"`
-	Reason        string   `json:"reason,omitempty"`
-	Adapter       string   `json:"adapter,omitempty"`
-	Address       string   `json:"address,omitempty"`
-	AccessMode    string   `json:"accessMode,omitempty"`
-	Type          string   `json:"-"`
-	PluginManaged bool     `json:"-"`
-	physicalPath  string
-	serialBased   bool
+	UID              string   `json:"uid"`
+	ResourceName     string   `json:"resourceName"`
+	DisplayName      string   `json:"displayName,omitempty"`
+	Online           bool     `json:"online"`
+	Selectable       bool     `json:"selectable"`
+	KernelPaths      []string `json:"kernelPaths,omitempty"`
+	PortUnstable     bool     `json:"portUnstable,omitempty"`
+	Reason           string   `json:"reason,omitempty"`
+	Adapter          string   `json:"adapter,omitempty"`
+	Address          string   `json:"address,omitempty"`
+	AccessMode       string   `json:"accessMode,omitempty"`
+	Transport        string   `json:"transport,omitempty"`
+	Backend          string   `json:"backend,omitempty"`
+	SessionManager   string   `json:"sessionManager,omitempty"`
+	ClientProtocols  []string `json:"clientProtocols,omitempty"`
+	ParentRef        string   `json:"parentRef,omitempty"`
+	AdapterRef       string   `json:"adapterRef,omitempty"`
+	Directions       []string `json:"directions,omitempty"`
+	Profiles         []string `json:"profiles,omitempty"`
+	Paired           bool     `json:"paired,omitempty"`
+	Connected        bool     `json:"connected,omitempty"`
+	Trusted          bool     `json:"trusted,omitempty"`
+	ServicesResolved bool     `json:"servicesResolved,omitempty"`
+	UUIDs            []string `json:"uuids,omitempty"`
+	IdentityUnstable bool     `json:"identityUnstable,omitempty"`
+	Type             string   `json:"-"`
+	PluginManaged    bool     `json:"-"`
+	physicalPath     string
+	serialBased      bool
 }
 
 type Inventory struct {
-	SchemaVersion int      `json:"schemaVersion"`
-	Serial        []Device `json:"serial,omitempty"`
-	Video         []Device `json:"video,omitempty"`
-	Audio         []Device `json:"audio,omitempty"`
-	HID           []Device `json:"hid,omitempty"`
-	Bluetooth     []Device `json:"bluetooth,omitempty"`
+	SchemaVersion    int      `json:"schemaVersion"`
+	Serial           []Device `json:"serial,omitempty"`
+	Video            []Device `json:"video,omitempty"`
+	Audio            []Device `json:"audio,omitempty"`
+	HID              []Device `json:"hid,omitempty"`
+	Bluetooth        []Device `json:"bluetooth,omitempty"`
+	BluetoothDevices []Device `json:"bluetoothDevices,omitempty"`
 }
 
 func Scan() ([]Device, error) {
+	return ScanWithOptions(ScanOptions{AudioEndpointSnapshotPath: DefaultAudioEndpointSnapshotPath})
+}
+
+type ScanOptions struct {
+	AudioEndpointSnapshotPath string
+}
+
+func ScanWithOptions(options ScanOptions) ([]Device, error) {
 	groups := []struct {
 		class    string
 		patterns []string
@@ -113,9 +134,27 @@ func Scan() ([]Device, error) {
 		}
 		paths, _ := filepath.Glob("/dev/snd/*C" + match[1] + "D*")
 		paths = append([]string{control}, paths...)
-		result = append(result, inspectDevice("audio", paths))
+		device := inspectDevice("audio", paths)
+		device.Transport = "alsa"
+		result = append(result, device)
 	}
-	result = append(result, scanBluetoothAdaptersAt("/sys/class/bluetooth")...)
+	now := time.Now()
+	blueZSnapshot, blueZErr := readBlueZSnapshot()
+	bluetooth := blueZSnapshots.resolve(blueZSnapshot, blueZErr, now)
+	adapters := scanBluetoothAdaptersAtWithMetadata("/sys/class/bluetooth", bluetooth.adapters)
+	peripherals := buildBluetoothPeripherals(bluetooth.peripherals, adapters)
+	result = append(result, adapters...)
+	result = append(result, peripherals...)
+	endpoints, generatedAt, err := readAudioEndpointSnapshotAt(options.AudioEndpointSnapshotPath)
+	if err != nil {
+		klog.V(2).Infof("read Bluetooth audio endpoint snapshot: %v", err)
+	} else {
+		if len(endpoints) > 0 && now.Sub(generatedAt) > audioEndpointSnapshotMaxAge {
+			klog.V(2).Infof("Bluetooth audio endpoint snapshot from %s is stale", generatedAt.Format(time.RFC3339))
+			markAudioEndpointsStale(endpoints)
+		}
+		result = append(result, buildBluetoothAudioCapabilities(endpoints, peripherals)...)
+	}
 	result = mergeDeviceGroups(result)
 	if err := syncDeviceIndexAt(deviceIndexRoot, result); err != nil {
 		return nil, err
@@ -124,65 +163,21 @@ func Scan() ([]Device, error) {
 }
 
 func scanBluetoothAdaptersAt(classRoot string) []Device {
+	snapshot, _ := readBlueZSnapshot()
+	return scanBluetoothAdaptersAtWithMetadata(classRoot, snapshot.adapters)
+}
+
+func scanBluetoothAdaptersAtWithMetadata(classRoot string, metadata map[string]bluetoothAdapterMetadata) []Device {
 	paths, err := filepath.Glob(filepath.Join(classRoot, "hci*"))
 	if err != nil || len(paths) == 0 {
 		return nil
 	}
-	metadata := blueZAdapterMetadata()
 	result := make([]Device, 0, len(paths))
 	for _, adapterPath := range paths {
 		result = append(result, inspectBluetoothAdapter(adapterPath, metadata[filepath.Base(adapterPath)]))
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ResourceName < result[j].ResourceName })
 	return result
-}
-
-type bluetoothAdapterMetadata struct {
-	Name    string
-	Address string
-}
-
-func blueZAdapterMetadata() map[string]bluetoothAdapterMetadata {
-	conn, err := dbus.ConnectSystemBus()
-	if err != nil {
-		klog.V(4).Infof("connect to BlueZ system bus: %v", err)
-		return nil
-	}
-	defer conn.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	var objects map[dbus.ObjectPath]map[string]map[string]dbus.Variant
-	call := conn.Object("org.bluez", "/").CallWithContext(ctx, "org.freedesktop.DBus.ObjectManager.GetManagedObjects", 0)
-	if call.Err != nil {
-		klog.V(4).Infof("read BlueZ adapter metadata: %v", call.Err)
-		return nil
-	}
-	if err := call.Store(&objects); err != nil {
-		klog.V(4).Infof("decode BlueZ adapter metadata: %v", err)
-		return nil
-	}
-	result := make(map[string]bluetoothAdapterMetadata)
-	for objectPath, interfaces := range objects {
-		properties, ok := interfaces["org.bluez.Adapter1"]
-		if !ok {
-			continue
-		}
-		adapter := filepath.Base(string(objectPath))
-		metadata := bluetoothAdapterMetadata{
-			Name:    dbusString(properties["Name"]),
-			Address: dbusString(properties["Address"]),
-		}
-		if metadata.Name == "" {
-			metadata.Name = dbusString(properties["Alias"])
-		}
-		result[adapter] = metadata
-	}
-	return result
-}
-
-func dbusString(value dbus.Variant) string {
-	result, _ := value.Value().(string)
-	return strings.TrimSpace(result)
 }
 
 func inspectBluetoothAdapter(adapterPath string, metadata bluetoothAdapterMetadata) Device {
@@ -721,6 +716,7 @@ func readTrimmed(name string) string {
 func BuildInventory(devices []Device) Inventory {
 	result := Inventory{SchemaVersion: 1}
 	for _, device := range devices {
+		device = normalizeDevice(device)
 		switch device.Type {
 		case "serial":
 			result.Serial = append(result.Serial, device)
@@ -732,7 +728,35 @@ func BuildInventory(devices []Device) Inventory {
 			result.HID = append(result.HID, device)
 		case "bluetooth":
 			result.Bluetooth = append(result.Bluetooth, device)
+		case "bluetooth-device":
+			result.BluetoothDevices = append(result.BluetoothDevices, device)
 		}
 	}
 	return result
+}
+
+func normalizeDevice(device Device) Device {
+	device.KernelPaths = sortedUnique(device.KernelPaths)
+	device.ClientProtocols = sortedUnique(device.ClientProtocols)
+	device.Directions = sortedUnique(device.Directions)
+	device.Profiles = sortedUnique(device.Profiles)
+	device.UUIDs = sortedUnique(device.UUIDs)
+	return device
+}
+
+func sortedUnique(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	result := append([]string(nil), values...)
+	sort.Strings(result)
+	write := 0
+	for _, value := range result {
+		if value == "" || write > 0 && result[write-1] == value {
+			continue
+		}
+		result[write] = value
+		write++
+	}
+	return result[:write]
 }

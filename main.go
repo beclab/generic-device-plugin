@@ -38,7 +38,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/squat/generic-device-plugin/deviceplugin"
-	"github.com/squat/generic-device-plugin/gamepadproxy"
 	"github.com/squat/generic-device-plugin/platformdevices"
 	"github.com/squat/generic-device-plugin/version"
 )
@@ -150,19 +149,6 @@ func Main() error {
 	}
 	logger = log.With(logger, "ts", log.DefaultTimestampUTC)
 	logger = log.With(logger, "caller", log.DefaultCaller)
-	var gamepadPool *gamepadproxy.Pool
-	if count := viper.GetInt("gamepad-proxy-slots"); count > 0 {
-		pool, err := gamepadproxy.NewPool(count)
-		if err != nil {
-			_ = level.Warn(logger).Log("msg", "gamepad proxy slots unavailable", "err", err)
-		} else {
-			gamepadPool = pool
-			defer gamepadPool.Close()
-			if spec := gamepadPool.DeviceSpec(); spec != nil {
-				deviceSpecs = append(deviceSpecs, spec)
-			}
-		}
-	}
 
 	r := prometheus.NewRegistry()
 	r.MustRegister(

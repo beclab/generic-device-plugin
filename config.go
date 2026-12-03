@@ -57,7 +57,6 @@ For example, to expose the serial devices to the /dev/serial directory: {"name":
 	flag.String("listen", ":8080", "The address at which to listen for health and metrics.")
 	flag.Bool("platform-devices", false, "Expose serial, video, audio and HID devices as stable per-device resources and publish node inventory.")
 	flag.String("audio-endpoint-snapshot", platformdevices.DefaultAudioEndpointSnapshotPath, "Path to the normalized Bluetooth audio endpoint snapshot produced by the node audio broker.")
-	flag.Int("gamepad-proxy-slots", 0, "Number of stable uinput gamepad proxy slots to register on this node.")
 	flag.Bool("version", false, "Print version and exit")
 
 	flag.Parse()

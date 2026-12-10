@@ -71,3 +71,16 @@ func TestShouldRunDevicePlugin(t *testing.T) {
 		})
 	}
 }
+
+func TestPluginMatchesDeviceRestartsWhenPathsChange(t *testing.T) {
+	running := runningPlugin{kernelPaths: []string{"/dev/input/event12", "/dev/hidraw3"}}
+	if !pluginMatchesDevice(running, Device{Selectable: true, PluginManaged: true, KernelPaths: []string{"/dev/input/event12", "/dev/hidraw3"}}) {
+		t.Fatal("unchanged paths should keep the plugin running")
+	}
+	if pluginMatchesDevice(running, Device{Selectable: true, PluginManaged: true, KernelPaths: []string{"/dev/input/event15", "/dev/hidraw5"}}) {
+		t.Fatal("changed paths should restart the plugin")
+	}
+	if pluginMatchesDevice(running, Device{Selectable: true, PluginManaged: false, KernelPaths: running.kernelPaths}) {
+		t.Fatal("an inventory-only device should stop the plugin")
+	}
+}

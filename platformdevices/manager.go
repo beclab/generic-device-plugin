@@ -3,6 +3,7 @@ package platformdevices
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,16 +16,18 @@ import (
 const scanInterval = 5 * time.Second
 
 type ManagerConfig struct {
-	NodeName   string
-	PluginDir  string
-	Logger     log.Logger
-	Registerer prometheus.Registerer
+	NodeName                  string
+	PluginDir                 string
+	AudioEndpointSnapshotPath string
+	Logger                    log.Logger
+	Registerer                prometheus.Registerer
 }
 
 type runningPlugin struct {
-	cancel  context.CancelFunc
-	done    <-chan error
-	metrics *pluginMetrics
+	cancel      context.CancelFunc
+	done        <-chan error
+	metrics     *pluginMetrics
+	kernelPaths []string
 }
 
 type pluginMetrics struct {
@@ -41,6 +44,9 @@ type Manager struct {
 func NewManager(config ManagerConfig) *Manager {
 	if config.Logger == nil {
 		config.Logger = log.NewNopLogger()
+	}
+	if config.AudioEndpointSnapshotPath == "" {
+		config.AudioEndpointSnapshotPath = DefaultAudioEndpointSnapshotPath
 	}
 	return &Manager{config: config, plugins: make(map[string]runningPlugin)}
 }
@@ -66,7 +72,7 @@ func (m *Manager) Run(ctx context.Context) error {
 }
 
 func (m *Manager) reconcile(ctx context.Context, publisher *Publisher) error {
-	devices, err := Scan()
+	devices, err := ScanWithOptions(ScanOptions{AudioEndpointSnapshotPath: m.config.AudioEndpointSnapshotPath})
 	if err != nil {
 		return err
 	}
@@ -76,6 +82,7 @@ func (m *Manager) reconcile(ctx context.Context, publisher *Publisher) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	stopped := make(map[string]struct{})
 	for resourceName, running := range m.plugins {
 		select {
 		case runErr := <-running.done:
@@ -87,10 +94,12 @@ func (m *Manager) reconcile(ctx context.Context, publisher *Publisher) error {
 			continue
 		default:
 		}
-		if _, ok := current[resourceName]; !ok {
+		device, exists := current[resourceName]
+		if !exists || !pluginMatchesDevice(running, device) {
 			running.cancel()
 			running.metrics.unregister()
 			delete(m.plugins, resourceName)
+			stopped[resourceName] = struct{}{}
 		}
 	}
 	for resourceName, device := range current {
@@ -98,6 +107,9 @@ func (m *Manager) reconcile(ctx context.Context, publisher *Publisher) error {
 			continue
 		}
 		if _, ok := m.plugins[resourceName]; ok {
+			continue
+		}
+		if _, justStopped := stopped[resourceName]; justStopped {
 			continue
 		}
 		spec := &deviceplugin.DeviceSpec{Name: resourceName, Groups: []*deviceplugin.Group{{Count: 1}}}
@@ -114,7 +126,7 @@ func (m *Manager) reconcile(ctx context.Context, publisher *Publisher) error {
 		}
 		done := make(chan error, 1)
 		go func() { done <- plugin.Run(pluginCtx) }()
-		m.plugins[resourceName] = runningPlugin{cancel: cancel, done: done, metrics: metrics}
+		m.plugins[resourceName] = runningPlugin{cancel: cancel, done: done, metrics: metrics, kernelPaths: append([]string(nil), device.KernelPaths...)}
 		_ = level.Info(m.config.Logger).Log("msg", "started platform device plugin", "resource", resourceName)
 	}
 	return publisher.Publish(ctx, BuildInventory(devices))
@@ -122,6 +134,10 @@ func (m *Manager) reconcile(ctx context.Context, publisher *Publisher) error {
 
 func shouldRunDevicePlugin(device Device) bool {
 	return device.Selectable && device.PluginManaged
+}
+
+func pluginMatchesDevice(running runningPlugin, device Device) bool {
+	return shouldRunDevicePlugin(device) && slices.Equal(running.kernelPaths, device.KernelPaths)
 }
 
 func newPluginMetrics(registerer prometheus.Registerer, resourceName string) *pluginMetrics {

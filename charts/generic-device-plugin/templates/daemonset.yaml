@@ -66,6 +66,9 @@ spec:
             - name: udev
               mountPath: /run/udev
               readOnly: true
+            - name: audio-endpoints
+              mountPath: /run/olares-audio-broker
+              readOnly: true
       volumes:
         - name: device-plugin
           hostPath:
@@ -82,5 +85,9 @@ spec:
         - name: udev
           hostPath:
             path: /run/udev
+        - name: audio-endpoints
+          hostPath:
+            path: /run/olares-audio-broker
+            type: DirectoryOrCreate
   updateStrategy:
     type: RollingUpdate

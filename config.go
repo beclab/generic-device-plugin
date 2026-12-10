@@ -25,6 +25,7 @@ import (
 	"k8s.io/kubelet/pkg/apis/deviceplugin/v1beta1"
 
 	"github.com/squat/generic-device-plugin/deviceplugin"
+	"github.com/squat/generic-device-plugin/platformdevices"
 )
 
 const defaultDomain = "devic.es"
@@ -55,6 +56,7 @@ For example, to expose the serial devices to the /dev/serial directory: {"name":
 	flag.String("log-level", logLevelInfo, fmt.Sprintf("Log level to use. Possible values: %s", availableLogLevels))
 	flag.String("listen", ":8080", "The address at which to listen for health and metrics.")
 	flag.Bool("platform-devices", false, "Expose serial, video, audio and HID devices as stable per-device resources and publish node inventory.")
+	flag.String("audio-endpoint-snapshot", platformdevices.DefaultAudioEndpointSnapshotPath, "Path to the normalized Bluetooth audio endpoint snapshot produced by the node audio broker.")
 	flag.Bool("version", false, "Print version and exit")
 
 	flag.Parse()
